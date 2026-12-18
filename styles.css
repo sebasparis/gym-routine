@@ -136,6 +136,9 @@ main { max-width: 640px; margin: 0 auto; padding: 8px 12px 40px; }
 }
 .ready { border: 1.5px solid var(--a); color: var(--a); }
 .paused { color: var(--muted); border: 1px dashed var(--line); font-weight: 600; }
+.ramp { font-size: 12px; color: var(--muted); font-style: italic; }
+.ramp-hint { margin: 0 0 4px; font-style: italic; }
+.ramp-hint[hidden] { display: none; }
 .vals { flex: none; display: flex; gap: 12px; align-items: baseline; font-variant-numeric: tabular-nums; }
 .vals b { font-size: 18px; font-weight: 700; }
 .vals small { font-size: 12px; color: var(--muted); margin-left: 2px; }

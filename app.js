@@ -3,42 +3,44 @@
 /* ================= constants & seed ================= */
 
 const KEY = 'gymRoutine.v1';                       // storage key (kept from v1; the data format is state.version)
-const PRE_V2_KEY = 'gymRoutine.backup-before-v2';  // untouched copy of v1 data, written once before migrating
+const PRE_UPGRADE_KEY = 'gymRoutine.backup-before-v'; // + target version: untouched copy of older data, written once before upgrading
 const TAB_KEY = 'gymRoutine.tab';
-const DATA_VERSION = 2;
+const DATA_VERSION = 3;
 const DAY_MS = 864e5;
 const BACKUP_DAYS = 30;
 const GROUPS = 'ABCDEFGH'.split('');
 const PALETTE = 6;
 
-// warm-up: [name, sets, reps, weight]
-// main:    [group, name, sets, repMin, repMax, startReps, weight, extra]
+// warm-up: [name, sets, reps, weight]   (bodyweight warm-ups have weight null)
+// main:    [group, name, sets, repMin, repMax, startReps, weight, extra]   extra: { paused, increment }
 const SEED = [
   {
     subtitle: 'Upper body',
-    warmup: [['Upper body mobility'], ['Push-ups'], ['Plank shoulder taps'], ['Plank up-downs']],
+    warmup: [['Upper body mobility'], ['Push-ups', 3, 10]],
     main: [
       ['A', 'Flat barbell bench press', 3, 8, 12, 8, 40],
       ['A', 'Pronated-grip pull-up', 3, 6, 10, 6, 0],
       ['B', 'Barbell overhead press', 3, 10, 15, 12, 20],
       ['B', 'Pronated barbell row', 3, 8, 12, 8, 20],
       ['C', 'Dumbbell lateral raise', 3, 12, 15, 12, 5],
+      ['C', 'Hanging knee raise', 3, 10, 15, 10, 0, { increment: 0 }],
     ],
   },
   {
     subtitle: 'Lower body',
-    warmup: [['Lower body mobility'], ['Mountain climbers'], ['Alternating hip hinges']],
+    warmup: [['Lower body mobility'], ['Alternating hip hinges', 3, 10]],
     main: [
       ['A', 'Smith machine squat', 3, 8, 12, 8, 20],
       ['A', 'Standing Smith calf raise', 3, 12, 20, 12, 30],
       ['B', 'Deadlift', 3, 8, 12, 12, 10, { paused: true }],
       ['B', 'Leg extension', 3, 12, 15, 12, 35],
       ['C', 'Lying leg curl', 3, 12, 15, 12, 35],
+      ['C', 'Cable crunch', 3, 12, 15, 12, 20],
     ],
   },
   {
     subtitle: 'Upper body',
-    warmup: [['Upper body mobility'], ['Russian twist with plate', 3, 12, 10], ['Burpees', 3, 12, 0]],
+    warmup: [['Upper body mobility'], ['Burpees', 3, 8]],
     main: [
       ['A', 'Smith incline bench press', 3, 8, 12, 8, 40],
       ['A', 'Supinated-grip lat pulldown', 3, 8, 12, 8, 45],
@@ -50,7 +52,7 @@ const SEED = [
   },
   {
     subtitle: 'Lower body (glutes and calves) + arms',
-    warmup: [['Lower body mobility'], ['Forearm plank hold'], ['Forearm plank with front taps'], ['Tuck crunches']],
+    warmup: [['Lower body mobility'], ['Bodyweight glute bridge', 3, 15]],
     main: [
       ['A', 'Barbell hip thrust', 3, 8, 12, 12, 30],
       ['A', 'Cable rope triceps pushdown', 3, 10, 15, 12, 20],
@@ -86,10 +88,12 @@ function toast(msg) {
 
 /* ================= data: seed, migration, normalization ================= */
 
+const incrementOf = (extra) => (extra && extra.increment != null ? extra.increment : DEFAULT_INCREMENT);
+
 function seedByName() {
   const m = {};
   SEED.forEach((d) => d.main.forEach(([, name, sets, repMin, repMax, start, weight, extra]) => {
-    m[name.toLowerCase()] = { sets, repMin, repMax, start, weight, paused: !!(extra && extra.paused) };
+    m[name.toLowerCase()] = { sets, repMin, repMax, start, weight, paused: !!(extra && extra.paused), increment: incrementOf(extra) };
   }));
   return m;
 }
@@ -104,7 +108,7 @@ function buildSeed() {
     });
     d.main.forEach(([group, name, sets, repMin, repMax, start, weight, extra]) => {
       const id = uid();
-      exercises.push({ id, name, warmup: false, group, weight, sets, repMin, repMax, increment: DEFAULT_INCREMENT, paused: !!(extra && extra.paused) });
+      exercises.push({ id, name, warmup: false, group, weight, sets, repMin, repMax, increment: incrementOf(extra), paused: !!(extra && extra.paused) });
       history.push({ type: 'session', exerciseId: id, date: now, weight, reps: Array(sets).fill(start) });
     });
     return { id: 'd' + (i + 1), name: 'Day ' + (i + 1), subtitle: d.subtitle, exercises };
@@ -141,7 +145,7 @@ function migrateV1(s) {
         id: e.id, name: e.name, warmup: false, group: GROUPS.includes(e.group) ? e.group : 'A',
         weight: num(c.weight, 0), sets: num(c.sets, sd ? sd.sets : 3),
         repMin: sd ? sd.repMin : reps, repMax: sd ? sd.repMax : reps + 4,
-        increment: DEFAULT_INCREMENT, paused: sd ? sd.paused : false,
+        increment: sd ? sd.increment : DEFAULT_INCREMENT, paused: sd ? sd.paused : false,
       };
     }),
   }));
@@ -164,9 +168,66 @@ function migrateV1(s) {
   if (d4 && d4.subtitle === 'Lower body (glutes) + arms') d4.subtitle = 'Lower body (glutes and calves) + arms';
 
   return {
-    version: DATA_VERSION, createdAt: s.createdAt || now, lastBackup: s.lastBackup || null,
+    version: 2, createdAt: s.createdAt || now, lastBackup: s.lastBackup || null,
     backupSnoozeUntil: s.backupSnoozeUntil || null, days, history, archived,
   };
+}
+
+// v2 → v3: two warm-ups per day (others archived with their history kept), and the lone
+// exercises on Days 1 and 2 get a core partner (C1/C2).
+const V3_REMOVED_WARMUPS = ['plank shoulder taps', 'plank up-downs', 'mountain climbers', 'russian twist with plate',
+  'forearm plank hold', 'forearm plank with front taps', 'tuck crunches'];
+const V3_WARMUP_TARGETS = { 'push-ups': [3, 10], 'alternating hip hinges': [3, 10], burpees: [3, 8], 'bodyweight glute bridge': [3, 15] };
+const V3_NEW_PARTNERS = [
+  { day: 0, anchor: 'dumbbell lateral raise', name: 'Hanging knee raise', sets: 3, repMin: 10, repMax: 15, start: 10, weight: 0, increment: 0 },
+  { day: 1, anchor: 'lying leg curl', name: 'Cable crunch', sets: 3, repMin: 12, repMax: 15, start: 12, weight: 20, increment: 2.5 },
+];
+
+function migrateV2(s) {
+  const now = new Date().toISOString();
+  const key = (n) => String(n).trim().toLowerCase();
+  const exists = (name) => s.days.some((d) => d.exercises.some((e) => key(e.name) === key(name)));
+  s.archived = Array.isArray(s.archived) ? s.archived : [];
+
+  s.days.forEach((d) => {
+    d.exercises = d.exercises.filter((e) => {
+      if (!e.warmup || !V3_REMOVED_WARMUPS.includes(key(e.name))) return true;
+      s.archived.push({ ...e, dayId: d.id, removedAt: now, note: 'Removed in v3 (slimmer warm-ups)' });
+      return false;
+    });
+  });
+
+  const d4 = s.days[3];
+  if (d4 && !exists('Bodyweight glute bridge')) {
+    let pos = 0;
+    d4.exercises.forEach((e, i) => { if (e.warmup) pos = i + 1; });
+    d4.exercises.splice(pos, 0, { id: uid(), name: 'Bodyweight glute bridge', warmup: true, group: '', weight: null, sets: null, reps: null });
+  }
+
+  // New warm-up targets (bodyweight: no weight unless one was added on purpose); recorded as a change.
+  s.days.forEach((d) => d.exercises.forEach((e) => {
+    const t = V3_WARMUP_TARGETS[key(e.name)];
+    if (!e.warmup || !t) return;
+    const weight = e.weight > 0 ? e.weight : null;
+    if (e.sets === t[0] && e.reps === t[1] && e.weight === weight) return;
+    Object.assign(e, { sets: t[0], reps: t[1], weight });
+    s.history.push({ type: 'change', exerciseId: e.id, date: now, weight, sets: t[0], reps: t[1] });
+  }));
+
+  V3_NEW_PARTNERS.forEach((n) => {
+    const d = s.days[n.day];
+    if (!d || exists(n.name)) return;
+    const anchor = d.exercises.find((e) => !e.warmup && key(e.name) === n.anchor);
+    const ex = {
+      id: uid(), name: n.name, warmup: false, group: anchor ? anchor.group : nextFreeGroup(d),
+      weight: n.weight, sets: n.sets, repMin: n.repMin, repMax: n.repMax, increment: n.increment, paused: false,
+    };
+    d.exercises.splice(anchor ? d.exercises.indexOf(anchor) + 1 : d.exercises.length, 0, ex);
+    s.history.push({ type: 'session', exerciseId: ex.id, date: now, weight: n.weight, reps: Array(n.sets).fill(n.start) });
+  });
+
+  s.version = 3;
+  return s;
 }
 
 // Fill in any missing fields so the rest of the app can rely on them.
@@ -183,7 +244,7 @@ function normalize(s) {
         id: e.id, name: e.name, warmup: false, group: GROUPS.includes(e.group) ? e.group : 'A',
         weight: num(e.weight, 0), sets: Math.max(1, num(e.sets, 3)),
         repMin: Math.max(1, num(e.repMin, 8)), repMax: Math.max(num(e.repMin, 8), num(e.repMax, 12)),
-        increment: num(e.increment, DEFAULT_INCREMENT) > 0 ? num(e.increment, DEFAULT_INCREMENT) : DEFAULT_INCREMENT,
+        increment: num(e.increment, DEFAULT_INCREMENT) >= 0 ? num(e.increment, DEFAULT_INCREMENT) : DEFAULT_INCREMENT,
         paused: !!e.paused,
       })),
   }));
@@ -195,7 +256,9 @@ function normalize(s) {
 }
 
 function upgrade(s) {
-  return normalize(s.version >= 2 ? s : migrateV1(s));
+  if (!(s.version >= 2)) s = migrateV1(s);
+  if (s.version < 3) s = migrateV2(s);
+  return normalize(s);
 }
 
 function load() {
@@ -204,7 +267,8 @@ function load() {
     try {
       const s = JSON.parse(raw);
       if (looksValid(s)) {
-        if (!(s.version >= 2) && !localStorage.getItem(PRE_V2_KEY)) localStorage.setItem(PRE_V2_KEY, raw);
+        const backupKey = PRE_UPGRADE_KEY + DATA_VERSION;
+        if (!(s.version >= DATA_VERSION) && !localStorage.getItem(backupKey)) localStorage.setItem(backupKey, raw);
         const up = upgrade(s);
         localStorage.setItem(KEY, JSON.stringify(up));
         return up;
@@ -259,10 +323,21 @@ function readiness(ex) {
   const s = lastSession(ex.id);
   if (!s || s.weight !== ex.weight || s.reps.length < ex.sets) return null;
   if (!s.reps.every((r) => r >= ex.repMax)) return null;
-  return ex.weight > 0
+  return ex.weight > 0 && ex.increment > 0
     ? { kind: 'kg', weight: round2(ex.weight + ex.increment), reps: ex.repMin }
     : { kind: 'bw' };
 }
+
+// Ramp-up hint for the first main exercise of a day: ~50% and ~75% of the working weight,
+// rounded to 2.5 kg. Display only: never logged, no effect on progression.
+const round25 = (n) => Math.round(n / 2.5) * 2.5;
+function rampUp(d, ex, weight = ex.weight) {
+  const first = d.exercises.find((e) => !e.warmup);
+  if (!first || first.id !== ex.id || !(weight > 0)) return null;
+  const w = [...new Set([round25(weight * 0.5), round25(weight * 0.75)])].filter((v) => v > 0 && v < weight);
+  return w.length ? w : null;
+}
+const rampText = (w) => w.map((v) => `${fmtNum(v)} kg`).join(' and ');
 
 // Labels (A1, A2, C) and color index for the main exercises of a day.
 function dayMeta(d) {
@@ -302,7 +377,7 @@ function warmVals(e) {
   return parts.join('');
 }
 
-function cardHTML(ex, m) {
+function cardHTML(ex, m, d) {
   const name = ex.name ? esc(ex.name) : 'Unnamed';
   const nameCls = 'name' + (ex.name ? '' : ' empty');
   if (ex.warmup) {
@@ -313,22 +388,24 @@ function cardHTML(ex, m) {
     ? `<span class="last">${s.reps.join(' · ')}</span>`
     : s ? `<span class="muted">new weight</span>` : '';
   const ready = readiness(ex);
+  const ramp = rampUp(d, ex);
   return `<span class="badge">${m.label}</span>
     <span class="body">
       <span class="l1"><span class="${nameCls}">${name}</span>
         <span class="vals"><span><b>${fmtNum(ex.weight)}</b><small>kg</small></span></span></span>
       <span class="l2"><span>${ex.sets} × ${ex.repMin}–${ex.repMax}</span>${last}
         ${ready ? '<span class="ready">Ready ↑</span>' : ex.paused ? '<span class="paused">Paused</span>' : ''}</span>
+      ${ramp ? `<span class="ramp">Ramp-up: 1–2 light sets first · ${rampText(ramp)}</span>` : ''}
     </span>`;
 }
 
-function listHTML(list, meta) {
+function listHTML(list, meta, d) {
   return list.map((ex, i) => {
     const m = meta[ex.id];
     const cls = ex.warmup ? 'cw' : 'c' + m.color;
     const gap = !ex.warmup && i > 0 && list[i - 1].group !== ex.group ? ' gap' : '';
     return `<div class="row${gap}">
-      <button class="card ${cls}${ex.warmup ? '' : ' main'}" data-act="${ui.edit ? 'editEx' : 'open'}" data-id="${ex.id}">${cardHTML(ex, m)}</button>
+      <button class="card ${cls}${ex.warmup ? '' : ' main'}" data-act="${ui.edit ? 'editEx' : 'open'}" data-id="${ex.id}">${cardHTML(ex, m, d)}</button>
       ${ui.edit ? `<div class="move">
         <button data-act="up" data-id="${ex.id}" aria-label="Move up" ${i === 0 ? 'disabled' : ''}>↑</button>
         <button data-act="down" data-id="${ex.id}" aria-label="Move down" ${i === list.length - 1 ? 'disabled' : ''}>↓</button>
@@ -364,10 +441,10 @@ function render() {
   if (ui.edit) html += `<p class="edit-hint">Tap an exercise to rename it, change its pair or remove it. Use the arrows to reorder.</p>`;
 
   if (warm.length || ui.edit) {
-    html += `<h2 class="section-h">Warm-up</h2><div class="list">${listHTML(warm, meta)}</div>`;
+    html += `<h2 class="section-h">Warm-up</h2><div class="list">${listHTML(warm, meta, d)}</div>`;
     if (ui.edit) html += `<button class="add-btn" data-act="add" data-sec="warm">+ Add warm-up exercise</button>`;
   }
-  html += `<h2 class="section-h">Workout</h2><div class="list">${listHTML(main, meta)}</div>`;
+  html += `<h2 class="section-h">Workout</h2><div class="list">${listHTML(main, meta, d)}</div>`;
   if (ui.edit) html += `<button class="add-btn" data-act="add" data-sec="main">+ Add exercise</button>`;
 
   $('#main').innerHTML = html;
@@ -499,6 +576,7 @@ function openMain(ex) {
     </div>
     <div id="ready"></div>
     ${stepperHTML('weight', 'Weight', 'kg', 'decimal')}
+    <p class="hint ramp-hint" id="rampHint"></p>
     <div class="sub-h" id="targetH"></div>
     <div id="setRows"></div>
     <button class="btn primary" id="logBtn">Log session</button>
@@ -515,11 +593,11 @@ function openMain(ex) {
   </div>`, onClose);
 
   const specs = {
-    weight: { get: () => draft.weight, set: (v) => { draft.weight = v; if (!touched) draft.reps = prefillReps(ex, v, draft.sets, draft.repMin); }, step: () => draft.increment, min: 0, start: 0 },
+    weight: { get: () => draft.weight, set: (v) => { draft.weight = v; if (!touched) draft.reps = prefillReps(ex, v, draft.sets, draft.repMin); }, step: () => draft.increment || DEFAULT_INCREMENT, min: 0, start: 0 },
     sets: { get: () => draft.sets, set: (v) => { draft.sets = v; resizeReps(); }, step: 1, min: 1, max: 12, int: true, start: 3 },
     repMin: { get: () => draft.repMin, set: (v) => { draft.repMin = v; if (draft.repMax < v) draft.repMax = v; }, step: 1, min: 1, max: 100, int: true },
     repMax: { get: () => draft.repMax, set: (v) => { draft.repMax = v; if (draft.repMin > v) draft.repMin = v; }, step: 1, min: 1, max: 100, int: true },
-    increment: { get: () => draft.increment, set: (v) => { draft.increment = v; }, step: 0.5, min: 0.25, max: 50 },
+    increment: { get: () => draft.increment, set: (v) => { draft.increment = v; }, step: 0.5, min: 0, max: 50 },
   };
   const specFor = (key) => {
     if (specs[key]) return specs[key];
@@ -541,6 +619,10 @@ function openMain(ex) {
       ? `<div class="ready-box"><p><b>Ready to increase.</b> Next: <b>${fmtNum(r.weight)} kg</b>, aim for ${r.reps} reps.</p>
          <button class="apply-btn" id="applyBtn">Apply</button></div>`
       : `<div class="ready-box"><p><b>Ready to progress.</b> Add reps beyond ${draft.repMax}, or add weight.</p></div>`;
+    const ramp = rampUp(day(), ex, draft.weight);
+    const rh = $('#rampHint', root);
+    rh.hidden = !ramp;
+    rh.textContent = ramp ? `Ramp-up: 1–2 light sets first (~50% and ~75% of working weight): ${rampText(ramp)}. Not logged.` : '';
     $('#targetH', root).innerHTML = `Reps per set <span class="muted">· target ${draft.repMin}–${draft.repMax}</span>`;
     const rows = $('#setRows', root);
     if (rows.children.length !== draft.sets) {
@@ -829,7 +911,7 @@ function openMenu() {
     <p>Last backup: <b>${last}</b><br><span class="muted">${sessions} logged sessions stored on this phone.</span></p>
     <button class="btn" data-act="export">Export backup (JSON file)</button>
     <label class="btn">Import backup…<input type="file" id="importFile" accept="application/json,.json"></label>
-    <p class="hint">Import replaces everything on this phone with the backup file. Backups from v1 are upgraded automatically.</p>
+    <p class="hint">Import replaces everything on this phone with the backup file. Backups from older versions are upgraded automatically.</p>
     ${persisted ? `<p class="hint">${persisted}</p>` : ''}
   </div>`);
   $('#sheetBody [data-act="export"]').addEventListener('click', exportBackup);

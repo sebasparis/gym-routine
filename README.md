@@ -27,6 +27,14 @@ Each exercise can pause progression in its Settings; the Deadlift starts paused.
 rep ranges come from the v2 routine, and the Moonwalk is replaced by the Seated calf raise (its history is kept).
 An untouched copy of the v1 data is saved under `gymRoutine.backup-before-v2`. Importing a v1 backup file upgrades it the same way.
 
+## v3
+
+Each day's warm-up is one mobility block plus one bodyweight exercise, and every day has exactly three pairs
+(Hanging knee raise joins the lateral raise on Day 1, Cable crunch joins the lying leg curl on Day 2).
+The first main exercise of each day shows a ramp-up hint (~50% and ~75% of the working weight, rounded to 2.5 kg);
+it is display only. Upgrading archives the removed warm-ups with their history, and keeps a copy of the
+older data under `gymRoutine.backup-before-v3`. Older backups (v1 or v2) are upgraded on import.
+
 ## Run locally
 
 ```bash
