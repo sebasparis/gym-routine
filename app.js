@@ -2,62 +2,66 @@
 
 /* ================= constants & seed ================= */
 
-const KEY = 'gymRoutine.v1';
+const KEY = 'gymRoutine.v1';                       // storage key (kept from v1; the data format is state.version)
+const PRE_V2_KEY = 'gymRoutine.backup-before-v2';  // untouched copy of v1 data, written once before migrating
 const TAB_KEY = 'gymRoutine.tab';
+const DATA_VERSION = 2;
 const DAY_MS = 864e5;
 const BACKUP_DAYS = 30;
 const GROUPS = 'ABCDEFGH'.split('');
 const PALETTE = 6;
 
-// warm-up: [name, sets, reps, weight]   main: [group, name, sets, reps, weight]
+// warm-up: [name, sets, reps, weight]
+// main:    [group, name, sets, repMin, repMax, startReps, weight, extra]
 const SEED = [
   {
     subtitle: 'Upper body',
     warmup: [['Upper body mobility'], ['Push-ups'], ['Plank shoulder taps'], ['Plank up-downs']],
     main: [
-      ['A', 'Flat barbell bench press', 3, 8, 40],
-      ['A', 'Pronated-grip pull-up', 3, 6, 0],
-      ['B', 'Barbell overhead press', 3, 12, 20],
-      ['B', 'Pronated barbell row', 3, 8, 20],
-      ['C', 'Dumbbell lateral raise', 3, 12, 5],
+      ['A', 'Flat barbell bench press', 3, 8, 12, 8, 40],
+      ['A', 'Pronated-grip pull-up', 3, 6, 10, 6, 0],
+      ['B', 'Barbell overhead press', 3, 10, 15, 12, 20],
+      ['B', 'Pronated barbell row', 3, 8, 12, 8, 20],
+      ['C', 'Dumbbell lateral raise', 3, 12, 15, 12, 5],
     ],
   },
   {
     subtitle: 'Lower body',
     warmup: [['Lower body mobility'], ['Mountain climbers'], ['Alternating hip hinges']],
     main: [
-      ['A', 'Smith machine squat', 3, 8, 20],
-      ['A', 'Standing Smith calf raise', 3, 12, 30],
-      ['B', 'Deadlift', 3, 12, 10],
-      ['B', 'Leg extension', 3, 12, 35],
-      ['C', 'Lying leg curl', 3, 12, 35],
+      ['A', 'Smith machine squat', 3, 8, 12, 8, 20],
+      ['A', 'Standing Smith calf raise', 3, 12, 20, 12, 30],
+      ['B', 'Deadlift', 3, 8, 12, 12, 10, { paused: true }],
+      ['B', 'Leg extension', 3, 12, 15, 12, 35],
+      ['C', 'Lying leg curl', 3, 12, 15, 12, 35],
     ],
   },
   {
     subtitle: 'Upper body',
     warmup: [['Upper body mobility'], ['Russian twist with plate', 3, 12, 10], ['Burpees', 3, 12, 0]],
     main: [
-      ['A', 'Smith incline bench press', 3, 8, 40],
-      ['A', 'Supinated-grip lat pulldown', 3, 8, 45],
-      ['B', 'Flat dumbbell fly', 3, 12, 10],
-      ['B', 'Cable rope face pull', 3, 15, 15],
-      ['C', 'Alternating dumbbell hammer curl', 3, 8, 12.5],
-      ['C', 'Overhead dumbbell triceps extension', 3, 12, 22.5],
+      ['A', 'Smith incline bench press', 3, 8, 12, 8, 40],
+      ['A', 'Supinated-grip lat pulldown', 3, 8, 12, 8, 45],
+      ['B', 'Flat dumbbell fly', 3, 12, 15, 12, 10],
+      ['B', 'Cable rope face pull', 3, 12, 20, 15, 15],
+      ['C', 'Alternating dumbbell hammer curl', 3, 8, 12, 8, 12.5],
+      ['C', 'Overhead dumbbell triceps extension', 3, 10, 15, 12, 22.5],
     ],
   },
   {
-    subtitle: 'Lower body (glutes) + arms',
+    subtitle: 'Lower body (glutes and calves) + arms',
     warmup: [['Lower body mobility'], ['Forearm plank hold'], ['Forearm plank with front taps'], ['Tuck crunches']],
     main: [
-      ['A', 'Barbell hip thrust', 3, 12, 30],
-      ['A', 'Cable rope triceps pushdown', 3, 12, 20],
-      ['B', 'Barbell lunge', 3, 12, 25],
-      ['B', 'Barbell biceps curl', 3, 10, 15],
-      ['C', 'Machine hip abduction', 3, 12, 20],
-      ['C', 'Moonwalk', 3, 16, 0],
+      ['A', 'Barbell hip thrust', 3, 8, 12, 12, 30],
+      ['A', 'Cable rope triceps pushdown', 3, 10, 15, 12, 20],
+      ['B', 'Barbell lunge', 3, 10, 15, 12, 25],
+      ['B', 'Barbell biceps curl', 3, 8, 12, 10, 15],
+      ['C', 'Machine hip abduction', 3, 12, 20, 12, 20],
+      ['C', 'Seated calf raise', 3, 12, 20, 12, 20],
     ],
   },
 ];
+const DEFAULT_INCREMENT = 2.5;
 
 /* ================= helpers ================= */
 
@@ -69,6 +73,8 @@ const round2 = (n) => Math.round(n * 100) / 100;
 const fmtNum = (n) => (n == null ? '' : String(round2(n)));
 const fmtDate = (iso) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const num = (v, d) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+const numOrNull = (v) => num(v, null);
 
 function toast(msg) {
   const t = $('#toast');
@@ -78,32 +84,118 @@ function toast(msg) {
   toast.timer = setTimeout(() => t.classList.remove('show'), 2400);
 }
 
-/* ================= storage ================= */
+/* ================= data: seed, migration, normalization ================= */
+
+function seedByName() {
+  const m = {};
+  SEED.forEach((d) => d.main.forEach(([, name, sets, repMin, repMax, start, weight, extra]) => {
+    m[name.toLowerCase()] = { sets, repMin, repMax, start, weight, paused: !!(extra && extra.paused) };
+  }));
+  return m;
+}
 
 function buildSeed() {
   const now = new Date().toISOString();
   const history = [];
   const days = SEED.map((d, i) => {
     const exercises = [];
-    const add = (name, warmup, group, sets, reps, weight) => {
+    d.warmup.forEach(([name, sets, reps, weight]) => {
+      exercises.push({ id: uid(), name, warmup: true, group: '', weight: weight ?? null, sets: sets ?? null, reps: reps ?? null });
+    });
+    d.main.forEach(([group, name, sets, repMin, repMax, start, weight, extra]) => {
       const id = uid();
-      exercises.push({ id, name, warmup, group });
-      if (sets != null || reps != null || weight != null) {
-        history.push({ exerciseId: id, date: now, weight: weight ?? null, reps: reps ?? null, sets: sets ?? null });
-      }
-    };
-    d.warmup.forEach(([n, s, r, w]) => add(n, true, '', s, r, w));
-    d.main.forEach(([g, n, s, r, w]) => add(n, false, g, s, r, w));
+      exercises.push({ id, name, warmup: false, group, weight, sets, repMin, repMax, increment: DEFAULT_INCREMENT, paused: !!(extra && extra.paused) });
+      history.push({ type: 'session', exerciseId: id, date: now, weight, reps: Array(sets).fill(start) });
+    });
     return { id: 'd' + (i + 1), name: 'Day ' + (i + 1), subtitle: d.subtitle, exercises };
   });
-  return { version: 1, createdAt: now, lastBackup: null, backupSnoozeUntil: null, days, history };
+  return { version: DATA_VERSION, createdAt: now, lastBackup: null, backupSnoozeUntil: null, days, history, archived: [] };
 }
 
-function isValid(s) {
+function looksValid(s) {
   return !!s && Array.isArray(s.days) && s.days.length > 0 && Array.isArray(s.history) &&
     s.days.every((d) => d && Array.isArray(d.exercises) &&
       d.exercises.every((e) => e && typeof e.id === 'string' && typeof e.name === 'string')) &&
     s.history.every((h) => h && typeof h.exerciseId === 'string' && typeof h.date === 'string');
+}
+
+// v1 → v2: fixed reps become rep ranges + per-set logs; Moonwalk is replaced by Seated calf raise.
+function migrateV1(s) {
+  const now = new Date().toISOString();
+  const seed = seedByName();
+  const latest = {};
+  s.history.forEach((h) => { latest[h.exerciseId] = h; });
+  const isMain = {};
+
+  const days = s.days.map((d, i) => ({
+    id: d.id || 'd' + (i + 1),
+    name: d.name || 'Day ' + (i + 1),
+    subtitle: d.subtitle || '',
+    exercises: d.exercises.map((e) => {
+      const c = latest[e.id] || {};
+      if (e.warmup) return { id: e.id, name: e.name, warmup: true, group: '', weight: numOrNull(c.weight), sets: numOrNull(c.sets), reps: numOrNull(c.reps) };
+      isMain[e.id] = true;
+      const sd = seed[e.name.trim().toLowerCase()];
+      const reps = num(c.reps, sd ? sd.start : 8);
+      return {
+        id: e.id, name: e.name, warmup: false, group: GROUPS.includes(e.group) ? e.group : 'A',
+        weight: num(c.weight, 0), sets: num(c.sets, sd ? sd.sets : 3),
+        repMin: sd ? sd.repMin : reps, repMax: sd ? sd.repMax : reps + 4,
+        increment: DEFAULT_INCREMENT, paused: sd ? sd.paused : false,
+      };
+    }),
+  }));
+
+  const history = s.history.map((h) => (isMain[h.exerciseId] && h.reps != null && h.sets != null
+    ? { type: 'session', exerciseId: h.exerciseId, date: h.date, weight: num(h.weight, 0), reps: Array(h.sets).fill(h.reps) }
+    : { type: 'change', exerciseId: h.exerciseId, date: h.date, weight: numOrNull(h.weight), sets: numOrNull(h.sets), reps: numOrNull(h.reps) }));
+
+  const archived = [];
+  const d4 = days[3];
+  const hasCalf = days.some((d) => d.exercises.some((e) => /^seated calf raise$/i.test(e.name.trim())));
+  const mw = d4 ? d4.exercises.findIndex((e) => /^moonwalk$/i.test(e.name.trim())) : -1;
+  if (mw >= 0 && !hasCalf) {
+    const old = d4.exercises[mw];
+    archived.push({ ...old, dayId: d4.id, removedAt: now, note: 'Replaced by Seated calf raise (v2)' });
+    const calf = { id: uid(), name: 'Seated calf raise', warmup: false, group: old.group, weight: 20, sets: 3, repMin: 12, repMax: 20, increment: DEFAULT_INCREMENT, paused: false };
+    d4.exercises.splice(mw, 1, calf);
+    history.push({ type: 'session', exerciseId: calf.id, date: now, weight: 20, reps: [12, 12, 12] });
+  }
+  if (d4 && d4.subtitle === 'Lower body (glutes) + arms') d4.subtitle = 'Lower body (glutes and calves) + arms';
+
+  return {
+    version: DATA_VERSION, createdAt: s.createdAt || now, lastBackup: s.lastBackup || null,
+    backupSnoozeUntil: s.backupSnoozeUntil || null, days, history, archived,
+  };
+}
+
+// Fill in any missing fields so the rest of the app can rely on them.
+function normalize(s) {
+  s.version = DATA_VERSION;
+  s.archived = Array.isArray(s.archived) ? s.archived : [];
+  s.days = s.days.map((d, i) => ({
+    id: d.id || 'd' + (i + 1),
+    name: d.name || 'Day ' + (i + 1),
+    subtitle: d.subtitle || '',
+    exercises: d.exercises.map((e) => (e.warmup
+      ? { id: e.id, name: e.name, warmup: true, group: '', weight: numOrNull(e.weight), sets: numOrNull(e.sets), reps: numOrNull(e.reps) }
+      : {
+        id: e.id, name: e.name, warmup: false, group: GROUPS.includes(e.group) ? e.group : 'A',
+        weight: num(e.weight, 0), sets: Math.max(1, num(e.sets, 3)),
+        repMin: Math.max(1, num(e.repMin, 8)), repMax: Math.max(num(e.repMin, 8), num(e.repMax, 12)),
+        increment: num(e.increment, DEFAULT_INCREMENT) > 0 ? num(e.increment, DEFAULT_INCREMENT) : DEFAULT_INCREMENT,
+        paused: !!e.paused,
+      })),
+  }));
+  s.history = s.history
+    .map((h) => (h.type === 'session' && Array.isArray(h.reps)
+      ? { type: 'session', exerciseId: h.exerciseId, date: h.date, weight: num(h.weight, 0), reps: h.reps.map((r) => num(r, 0)) }
+      : { ...h, type: 'change' }));
+  return s;
+}
+
+function upgrade(s) {
+  return normalize(s.version >= 2 ? s : migrateV1(s));
 }
 
 function load() {
@@ -111,7 +203,12 @@ function load() {
   if (raw) {
     try {
       const s = JSON.parse(raw);
-      if (isValid(s)) return s;
+      if (looksValid(s)) {
+        if (!(s.version >= 2) && !localStorage.getItem(PRE_V2_KEY)) localStorage.setItem(PRE_V2_KEY, raw);
+        const up = upgrade(s);
+        localStorage.setItem(KEY, JSON.stringify(up));
+        return up;
+      }
     } catch { /* fall through */ }
     // Never silently drop data: keep the unreadable copy aside.
     localStorage.setItem(KEY + '.unreadable.' + Date.now(), raw);
@@ -148,12 +245,24 @@ if (navigator.storage && navigator.storage.persist) {
 const day = () => state.days[ui.tab];
 const findEx = (id) => day().exercises.find((e) => e.id === id);
 
-function currentMap() {
-  const m = {};
-  for (const h of state.history) m[h.exerciseId] = h; // history is chronological: last wins
-  return m;
+function lastSession(id) {
+  for (let i = state.history.length - 1; i >= 0; i--) {
+    const h = state.history[i];
+    if (h.type === 'session' && h.exerciseId === id) return h;
+  }
+  return null;
 }
-const currentOf = (id) => currentMap()[id] || null;
+
+// Double progression: ready when the latest session at the current weight has every set >= repMax.
+function readiness(ex) {
+  if (ex.warmup || ex.paused) return null;
+  const s = lastSession(ex.id);
+  if (!s || s.weight !== ex.weight || s.reps.length < ex.sets) return null;
+  if (!s.reps.every((r) => r >= ex.repMax)) return null;
+  return ex.weight > 0
+    ? { kind: 'kg', weight: round2(ex.weight + ex.increment), reps: ex.repMin }
+    : { kind: 'bw' };
+}
 
 // Labels (A1, A2, C) and color index for the main exercises of a day.
 function dayMeta(d) {
@@ -184,28 +293,42 @@ function needsBackupReminder() {
 
 /* ================= rendering ================= */
 
-function valsHTML(v) {
-  if (!v) return '';
+function warmVals(e) {
   const parts = [];
-  if (v.weight != null) parts.push(`<span><b>${fmtNum(v.weight)}</b><small>kg</small></span>`);
-  if (v.sets != null && v.reps != null) parts.push(`<span><b>${v.sets}×${v.reps}</b></span>`);
-  else if (v.sets != null) parts.push(`<span><b>${v.sets}</b><small>sets</small></span>`);
-  else if (v.reps != null) parts.push(`<span><b>${v.reps}</b><small>reps</small></span>`);
+  if (e.weight != null) parts.push(`<span><b>${fmtNum(e.weight)}</b><small>kg</small></span>`);
+  if (e.sets != null && e.reps != null) parts.push(`<span><b>${e.sets}×${e.reps}</b></span>`);
+  else if (e.sets != null) parts.push(`<span><b>${e.sets}</b><small>sets</small></span>`);
+  else if (e.reps != null) parts.push(`<span><b>${e.reps}</b><small>reps</small></span>`);
   return parts.join('');
 }
 
-function listHTML(list, meta, cur) {
+function cardHTML(ex, m) {
+  const name = ex.name ? esc(ex.name) : 'Unnamed';
+  const nameCls = 'name' + (ex.name ? '' : ' empty');
+  if (ex.warmup) {
+    return `<span class="${nameCls}">${name}</span><span class="vals">${warmVals(ex)}</span>`;
+  }
+  const s = lastSession(ex.id);
+  const last = s && s.weight === ex.weight
+    ? `<span class="last">${s.reps.join(' · ')}</span>`
+    : s ? `<span class="muted">new weight</span>` : '';
+  const ready = readiness(ex);
+  return `<span class="badge">${m.label}</span>
+    <span class="body">
+      <span class="l1"><span class="${nameCls}">${name}</span>
+        <span class="vals"><span><b>${fmtNum(ex.weight)}</b><small>kg</small></span></span></span>
+      <span class="l2"><span>${ex.sets} × ${ex.repMin}–${ex.repMax}</span>${last}
+        ${ready ? '<span class="ready">Ready ↑</span>' : ex.paused ? '<span class="paused">Paused</span>' : ''}</span>
+    </span>`;
+}
+
+function listHTML(list, meta) {
   return list.map((ex, i) => {
     const m = meta[ex.id];
     const cls = ex.warmup ? 'cw' : 'c' + m.color;
     const gap = !ex.warmup && i > 0 && list[i - 1].group !== ex.group ? ' gap' : '';
-    const name = ex.name ? esc(ex.name) : 'Unnamed';
     return `<div class="row${gap}">
-      <button class="card ${cls}" data-act="${ui.edit ? 'editEx' : 'log'}" data-id="${ex.id}">
-        ${m ? `<span class="badge">${m.label}</span>` : ''}
-        <span class="name${ex.name ? '' : ' empty'}">${name}</span>
-        <span class="vals">${valsHTML(cur[ex.id])}</span>
-      </button>
+      <button class="card ${cls}${ex.warmup ? '' : ' main'}" data-act="${ui.edit ? 'editEx' : 'open'}" data-id="${ex.id}">${cardHTML(ex, m)}</button>
       ${ui.edit ? `<div class="move">
         <button data-act="up" data-id="${ex.id}" aria-label="Move up" ${i === 0 ? 'disabled' : ''}>↑</button>
         <button data-act="down" data-id="${ex.id}" aria-label="Move down" ${i === list.length - 1 ? 'disabled' : ''}>↓</button>
@@ -216,10 +339,15 @@ function listHTML(list, meta, cur) {
 
 function render() {
   const d = day();
-  $$('.tab').forEach((b, i) => b.setAttribute('aria-selected', String(i === ui.tab)));
+  $$('.tab').forEach((b, i) => {
+    b.setAttribute('aria-selected', String(i === ui.tab));
+    const dd = state.days[i];
+    const anyReady = !!dd && dd.exercises.some((e) => readiness(e));
+    b.classList.toggle('has-ready', anyReady);
+    b.setAttribute('aria-label', `Day ${i + 1}${anyReady ? ', has exercises ready to increase' : ''}`);
+  });
   $('#editBtn').setAttribute('aria-pressed', String(ui.edit));
 
-  const cur = currentMap();
   const meta = dayMeta(d);
   const warm = d.exercises.filter((e) => e.warmup);
   const main = d.exercises.filter((e) => !e.warmup);
@@ -233,13 +361,13 @@ function render() {
   html += ui.edit
     ? `<input class="day-title-input" id="subtitle" value="${esc(d.subtitle || '')}" placeholder="Day title" aria-label="Day title">`
     : `<h1 class="day-title">${esc(d.subtitle || d.name)}</h1>`;
-  if (ui.edit) html += `<p class="edit-hint">Tap an exercise to rename it, change its pair or delete it. Use the arrows to reorder.</p>`;
+  if (ui.edit) html += `<p class="edit-hint">Tap an exercise to rename it, change its pair or remove it. Use the arrows to reorder.</p>`;
 
   if (warm.length || ui.edit) {
-    html += `<h2 class="section-h">Warm-up</h2><div class="list">${listHTML(warm, meta, cur)}</div>`;
+    html += `<h2 class="section-h">Warm-up</h2><div class="list">${listHTML(warm, meta)}</div>`;
     if (ui.edit) html += `<button class="add-btn" data-act="add" data-sec="warm">+ Add warm-up exercise</button>`;
   }
-  html += `<h2 class="section-h">Workout</h2><div class="list">${listHTML(main, meta, cur)}</div>`;
+  html += `<h2 class="section-h">Workout</h2><div class="list">${listHTML(main, meta)}</div>`;
   if (ui.edit) html += `<button class="add-btn" data-act="add" data-sec="main">+ Add exercise</button>`;
 
   $('#main').innerHTML = html;
@@ -254,99 +382,270 @@ function openSheet(html, onClose) {
   $('#sheetBody').innerHTML = html;
   onSheetClose = onClose || null;
   if (!sheet.open) sheet.showModal();
+  return $('#sheetBody').firstElementChild;
 }
-function closeSheet() { if (sheet.open) sheet.close(); }
-
-sheet.addEventListener('close', () => {
+function runSheetClose() {
   const f = onSheetClose;
   onSheetClose = null;
   if (f) f();
-});
+}
+// Run the close handler synchronously, so a late 'close' event can never fire a newer sheet's handler.
+function closeSheet() {
+  runSheetClose();
+  if (sheet.open) sheet.close();
+}
+// Closes not started by closeSheet (Android back gesture, Esc). Ignore stale events if a new sheet is already open.
+sheet.addEventListener('close', () => { if (!sheet.open) runSheetClose(); });
 sheet.addEventListener('click', (e) => {
   if (e.target === sheet || e.target.closest('[data-close]')) closeSheet();
 });
 
-/* ---------- log sheet: steppers + history ---------- */
+/* ---------- steppers ---------- */
 
-const FIELDS = [
-  { key: 'weight', label: 'Weight', unit: 'kg', step: 2.5, mode: 'decimal', startAt: 0 },
-  { key: 'reps', label: 'Reps', unit: '', step: 1, mode: 'numeric', startAt: 1 },
-  { key: 'sets', label: 'Sets', unit: '', step: 1, mode: 'numeric', startAt: 1 },
-];
-
-function parseField(f, text) {
-  const t = String(text).trim().replace(',', '.');
-  if (t === '') return null;
-  const n = Number(t);
-  if (!Number.isFinite(n)) return undefined;
-  return f.step === 1 ? Math.max(0, Math.round(n)) : Math.max(0, round2(n));
+function stepperHTML(key, label, unit = '', mode = 'numeric') {
+  const lower = label.toLowerCase();
+  return `<div class="stepper" data-key="${key}">
+    <label for="f-${key}">${label}${unit ? ` <small>${unit}</small>` : ''}</label>
+    <div class="ctl">
+      <button class="step" data-d="-1" aria-label="Decrease ${lower}">−</button>
+      <input id="f-${key}" inputmode="${mode}" autocomplete="off" enterkeyhint="done" placeholder="—">
+      <button class="step" data-d="1" aria-label="Increase ${lower}">+</button>
+    </div>
+  </div>`;
 }
 
-function openLog(id) {
+// spec: { get, set, step (number|fn), min, max, int, nullable, start }
+function clampSpec(s, v) {
+  if (s.int) v = Math.round(v);
+  v = round2(v);
+  if (s.min != null) v = Math.max(s.min, v);
+  if (s.max != null) v = Math.min(s.max, v);
+  return v;
+}
+
+function bindSteppers(root, specFor, onChange) {
+  const keyOf = (el) => el.closest('.stepper') && el.closest('.stepper').dataset.key;
+  root.addEventListener('click', (e) => {
+    const b = e.target.closest('.step');
+    if (!b) return;
+    const key = keyOf(b);
+    const s = specFor(key);
+    if (!s) return;
+    const d = Number(b.dataset.d);
+    const step = typeof s.step === 'function' ? s.step() : s.step;
+    let v = s.get();
+    if (v == null) { if (d < 0) return; v = clampSpec(s, s.start ?? 0); }
+    else v = clampSpec(s, v + d * step);
+    s.set(v);
+    onChange(key);
+  });
+  root.addEventListener('input', (e) => {
+    const key = keyOf(e.target);
+    const s = key && specFor(key);
+    if (!s || e.target.tagName !== 'INPUT') return;
+    const t = e.target.value.trim().replace(',', '.');
+    if (t === '') { if (s.nullable) { s.set(null); onChange(key); } return; }
+    const n = Number(t);
+    if (!Number.isFinite(n)) return;
+    s.set(clampSpec(s, n));
+    onChange(key);
+  });
+  root.addEventListener('focusout', (e) => {
+    if (e.target.matches('.ctl input')) { const k = keyOf(e.target); setTimeout(() => onChange(k, 'blur'), 0); }
+  });
+  root.addEventListener('focusin', (e) => { if (e.target.matches('.ctl input')) e.target.select(); });
+  root.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('input')) e.target.blur(); });
+}
+
+// Write every stepper input from its spec, except the one being typed in.
+function syncInputs(root, specFor) {
+  $$('.stepper', root).forEach((st) => {
+    const inp = $('input', st);
+    const s = specFor(st.dataset.key);
+    if (s && inp !== document.activeElement) inp.value = fmtNum(s.get());
+  });
+}
+
+/* ---------- main exercise sheet: log session, settings, history ---------- */
+
+function prefillReps(ex, weight, sets, repMin) {
+  const s = lastSession(ex.id);
+  const base = s && s.weight === weight ? s.reps : [];
+  return Array.from({ length: sets }, (_, i) => base[i] ?? base[base.length - 1] ?? repMin);
+}
+
+function openExercise(id) {
   const ex = findEx(id);
   if (!ex) return;
-  const meta = dayMeta(day())[id];
-  const cur = currentOf(id) || { weight: null, reps: null, sets: null };
-  const draft = { weight: cur.weight, reps: cur.reps, sets: cur.sets };
-  const cls = ex.warmup ? 'cw' : 'c' + meta.color;
+  if (ex.warmup) openWarmup(ex);
+  else openMain(ex);
+}
 
-  const steppers = FIELDS.map((f) => `
-    <div class="stepper" data-key="${f.key}">
-      <label for="f-${f.key}">${f.label}${f.unit ? ` <small>${f.unit}</small>` : ''}</label>
-      <div class="ctl">
-        <button class="step" data-d="-1" aria-label="Decrease ${f.label.toLowerCase()}">−</button>
-        <input id="f-${f.key}" inputmode="${f.mode}" autocomplete="off" enterkeyhint="done" placeholder="—" value="${fmtNum(draft[f.key])}">
-        <button class="step" data-d="1" aria-label="Increase ${f.label.toLowerCase()}">+</button>
-      </div>
-    </div>`).join('');
+function openMain(ex) {
+  const meta = dayMeta(day())[ex.id];
+  const draft = {
+    weight: ex.weight, sets: ex.sets, repMin: ex.repMin, repMax: ex.repMax,
+    increment: ex.increment, paused: !!ex.paused,
+  };
+  draft.reps = prefillReps(ex, draft.weight, draft.sets, draft.repMin);
+  let touched = false; // reps edited but not logged
+  let logged = false;
 
-  openSheet(`
-    <div class="${cls}">
-      <div class="sheet-head">
-        ${meta ? `<span class="badge">${meta.label}</span>` : ''}
-        <h3>${esc(ex.name || 'Unnamed')}</h3>
-        <button class="done-btn" data-close autofocus>Done</button>
-      </div>
-      ${steppers}
-      <section class="hist" id="hist"></section>
-    </div>`, () => commitLog(id, draft));
+  const root = openSheet(`<div class="sheet c${meta.color}">
+    <div class="sheet-head">
+      <span class="badge">${meta.label}</span>
+      <h3>${esc(ex.name || 'Unnamed')}</h3>
+      <button class="done-btn ghost" data-close autofocus>Close</button>
+    </div>
+    <div id="ready"></div>
+    ${stepperHTML('weight', 'Weight', 'kg', 'decimal')}
+    <div class="sub-h" id="targetH"></div>
+    <div id="setRows"></div>
+    <button class="btn primary" id="logBtn">Log session</button>
+    <details id="settings">
+      <summary>Settings</summary>
+      ${stepperHTML('sets', 'Sets')}
+      ${stepperHTML('repMin', 'Min reps')}
+      ${stepperHTML('repMax', 'Max reps')}
+      ${stepperHTML('increment', 'Increment', 'kg', 'decimal')}
+      <label class="toggle"><input type="checkbox" id="paused"><span>Pause progression</span></label>
+      <p class="hint">While paused, no "ready to increase" badge is shown.</p>
+    </details>
+    <section class="hist" id="hist"></section>
+  </div>`, onClose);
 
-  const body = $('#sheetBody');
-  const fieldOf = (el) => FIELDS.find((f) => f.key === el.closest('.stepper').dataset.key);
+  const specs = {
+    weight: { get: () => draft.weight, set: (v) => { draft.weight = v; if (!touched) draft.reps = prefillReps(ex, v, draft.sets, draft.repMin); }, step: () => draft.increment, min: 0, start: 0 },
+    sets: { get: () => draft.sets, set: (v) => { draft.sets = v; resizeReps(); }, step: 1, min: 1, max: 12, int: true, start: 3 },
+    repMin: { get: () => draft.repMin, set: (v) => { draft.repMin = v; if (draft.repMax < v) draft.repMax = v; }, step: 1, min: 1, max: 100, int: true },
+    repMax: { get: () => draft.repMax, set: (v) => { draft.repMax = v; if (draft.repMin > v) draft.repMin = v; }, step: 1, min: 1, max: 100, int: true },
+    increment: { get: () => draft.increment, set: (v) => { draft.increment = v; }, step: 0.5, min: 0.25, max: 50 },
+  };
+  const specFor = (key) => {
+    if (specs[key]) return specs[key];
+    const m = /^rep(\d+)$/.exec(key || '');
+    if (!m) return null;
+    const i = Number(m[1]);
+    return { get: () => draft.reps[i], set: (v) => { draft.reps[i] = v; touched = true; }, step: 1, min: 0, max: 200, int: true, start: draft.repMin };
+  };
 
-  body.querySelectorAll('.step').forEach((btn) => btn.addEventListener('click', () => {
-    const f = fieldOf(btn);
-    const d = Number(btn.dataset.d);
-    let v = draft[f.key];
-    if (v == null) { if (d < 0) return; v = f.startAt; }
-    else v = Math.max(0, round2(v + d * f.step));
-    draft[f.key] = v;
-    $(`#f-${f.key}`).value = fmtNum(v);
-  }));
-  body.querySelectorAll('.ctl input').forEach((inp) => {
-    const f = fieldOf(inp);
-    inp.addEventListener('input', () => {
-      const v = parseField(f, inp.value);
-      if (v !== undefined) draft[f.key] = v;
-    });
-    inp.addEventListener('blur', () => { inp.value = fmtNum(draft[f.key]); });
-    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') inp.blur(); });
-    inp.addEventListener('focus', () => inp.select());
+  function resizeReps() {
+    const r = draft.reps;
+    while (r.length < draft.sets) r.push(r.length ? r[r.length - 1] : draft.repMin);
+    r.length = draft.sets;
+  }
+
+  function refresh() {
+    const r = readiness({ ...ex, ...draft });
+    $('#ready', root).innerHTML = !r ? '' : r.kind === 'kg'
+      ? `<div class="ready-box"><p><b>Ready to increase.</b> Next: <b>${fmtNum(r.weight)} kg</b>, aim for ${r.reps} reps.</p>
+         <button class="apply-btn" id="applyBtn">Apply</button></div>`
+      : `<div class="ready-box"><p><b>Ready to progress.</b> Add reps beyond ${draft.repMax}, or add weight.</p></div>`;
+    $('#targetH', root).innerHTML = `Reps per set <span class="muted">· target ${draft.repMin}–${draft.repMax}</span>`;
+    const rows = $('#setRows', root);
+    if (rows.children.length !== draft.sets) {
+      rows.innerHTML = draft.reps.map((_, i) => stepperHTML('rep' + i, `Set ${i + 1}`)).join('');
+    }
+    $('#paused', root).checked = draft.paused;
+    syncInputs(root, specFor);
+    const apply = $('#applyBtn', root);
+    if (apply) apply.onclick = applySuggestion;
+  }
+
+  function applySuggestion() {
+    const r = readiness({ ...ex, ...draft });
+    if (!r || r.kind !== 'kg') return;
+    draft.weight = r.weight;
+    draft.reps = Array(draft.sets).fill(draft.repMin);
+    touched = false;
+    commitSettings(ex, draft, false);
+    save();
+    render();
+    refresh();
+    renderHistory(ex.id, root);
+    toast(`Weight set to ${fmtNum(r.weight)} kg`);
+  }
+
+  function logSession() {
+    commitSettings(ex, draft, true);
+    state.history.push({ type: 'session', exerciseId: ex.id, date: new Date().toISOString(), weight: draft.weight, reps: draft.reps.slice(0, draft.sets) });
+    logged = true;
+    save();
+    render();
+    toast('Session logged');
+  }
+
+  function onClose() {
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    if (logged || !state.days.some((d) => d.exercises.includes(ex))) return;
+    if (touched && confirm(`Log this session?\n\n${fmtNum(draft.weight)} kg · ${draft.reps.join(' · ')}`)) {
+      logSession();
+      return;
+    }
+    if (commitSettings(ex, draft, false)) { save(); render(); }
+  }
+
+  bindSteppers(root, specFor, () => refresh());
+  $('#paused', root).addEventListener('change', (e) => { draft.paused = e.target.checked; refresh(); });
+  $('#logBtn', root).addEventListener('click', () => {
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    logSession();
+    closeSheet();
   });
-
-  renderHistory(id, draft);
+  refresh();
+  renderHistory(ex.id, root);
 }
 
-function commitLog(id, draft) {
-  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-  if (!state.days.some((d) => d.exercises.some((e) => e.id === id))) return;
-  const cur = currentOf(id) || { weight: null, reps: null, sets: null };
-  if (cur.weight === draft.weight && cur.reps === draft.reps && cur.sets === draft.sets) return;
-  state.history.push({ exerciseId: id, date: new Date().toISOString(), weight: draft.weight, reps: draft.reps, sets: draft.sets });
-  save();
-  render();
-  toast('Saved');
+// Apply draft settings to the exercise. Records a 'change' history entry when weight, sets,
+// range or increment changed (a weight change that comes with a logged session is recorded by the session itself).
+function commitSettings(ex, draft, withSession) {
+  const settingsChanged = ['sets', 'repMin', 'repMax', 'increment'].some((k) => ex[k] !== draft[k]);
+  const weightChanged = ex.weight !== draft.weight;
+  const pausedChanged = !!ex.paused !== draft.paused;
+  if (!settingsChanged && !weightChanged && !pausedChanged) return false;
+  Object.assign(ex, { weight: draft.weight, sets: draft.sets, repMin: draft.repMin, repMax: draft.repMax, increment: draft.increment, paused: draft.paused });
+  if (settingsChanged || (weightChanged && !withSession)) {
+    state.history.push({ type: 'change', exerciseId: ex.id, date: new Date().toISOString(), weight: ex.weight, sets: ex.sets, repMin: ex.repMin, repMax: ex.repMax, increment: ex.increment });
+  }
+  return true;
 }
+
+/* ---------- warm-up sheet ---------- */
+
+function openWarmup(ex) {
+  const draft = { weight: ex.weight, reps: ex.reps, sets: ex.sets };
+  const root = openSheet(`<div class="sheet cw">
+    <div class="sheet-head">
+      <h3>${esc(ex.name || 'Unnamed')}</h3>
+      <button class="done-btn" data-close autofocus>Done</button>
+    </div>
+    ${stepperHTML('weight', 'Weight', 'kg', 'decimal')}
+    ${stepperHTML('reps', 'Reps')}
+    ${stepperHTML('sets', 'Sets')}
+    <p class="hint">Leave a field empty if it doesn't apply.</p>
+    <section class="hist" id="hist"></section>
+  </div>`, () => {
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    if (!state.days.some((d) => d.exercises.includes(ex))) return;
+    if (ex.weight === draft.weight && ex.reps === draft.reps && ex.sets === draft.sets) return;
+    Object.assign(ex, draft);
+    state.history.push({ type: 'change', exerciseId: ex.id, date: new Date().toISOString(), weight: ex.weight, sets: ex.sets, reps: ex.reps });
+    save();
+    render();
+    toast('Saved');
+  });
+  const specs = {
+    weight: { get: () => draft.weight, set: (v) => { draft.weight = v; }, step: DEFAULT_INCREMENT, min: 0, nullable: true, start: 0 },
+    reps: { get: () => draft.reps, set: (v) => { draft.reps = v; }, step: 1, min: 0, int: true, nullable: true, start: 1 },
+    sets: { get: () => draft.sets, set: (v) => { draft.sets = v; }, step: 1, min: 0, int: true, nullable: true, start: 1 },
+  };
+  const specFor = (k) => specs[k];
+  bindSteppers(root, specFor, () => syncInputs(root, specFor));
+  syncInputs(root, specFor);
+  renderHistory(ex.id, root);
+}
+
+/* ---------- history ---------- */
 
 function sparkline(points) {
   if (points.length < 2) return '';
@@ -366,24 +665,25 @@ function sparkline(points) {
 }
 
 function entryText(h) {
+  if (h.type === 'session') return `<b>${fmtNum(h.weight)} kg</b> · ${h.reps.join(' · ')}`;
   const p = [];
   if (h.weight != null) p.push(`${fmtNum(h.weight)} kg`);
-  if (h.sets != null && h.reps != null) p.push(`${h.sets} × ${h.reps}`);
+  if (h.repMin != null) p.push(`${h.sets ?? '?'} × ${h.repMin}–${h.repMax}`);
+  else if (h.sets != null && h.reps != null) p.push(`${h.sets} × ${h.reps}`);
   else if (h.sets != null) p.push(`${h.sets} sets`);
   else if (h.reps != null) p.push(`${h.reps} reps`);
-  return p.join(' · ') || '<span class="muted">cleared</span>';
+  return `<span class="tag">Changed</span> ${p.join(' · ') || 'cleared'}`;
 }
 
-function renderHistory(id, draft) {
+function renderHistory(id, root) {
   const idx = [];
   state.history.forEach((h, i) => { if (h.exerciseId === id) idx.push(i); });
-  const entries = idx.map((i) => state.history[i]);
-  const weighted = entries.filter((h) => h.weight != null);
+  const sessions = idx.map((i) => state.history[i]).filter((h) => h.type === 'session');
   let best = null;
-  weighted.forEach((h) => { if (!best || h.weight > best.weight) best = h; });
+  sessions.forEach((h) => { if (!best || h.weight > best.weight) best = h; });
 
-  const el = $('#hist');
-  if (!entries.length) {
+  const el = $('#hist', root);
+  if (!idx.length) {
     el.innerHTML = `<div class="hist-top"><h4>History</h4></div><p class="muted">No entries yet.</p>`;
     return;
   }
@@ -392,23 +692,20 @@ function renderHistory(id, draft) {
       <h4>History</h4>
       ${best ? `<span class="best">Best <b>${fmtNum(best.weight)} kg</b> <span class="muted">· ${fmtDate(best.date)}</span></span>` : ''}
     </div>
-    ${sparkline(weighted)}
+    ${sparkline(sessions)}
     <ul>${idx.slice().reverse().map((i) => {
       const h = state.history[i];
-      return `<li><span class="d">${fmtDate(h.date)}</span><span class="v">${entryText(h)}</span>
+      return `<li class="${h.type}"><span class="d">${fmtDate(h.date)}</span><span class="v">${entryText(h)}</span>
         <button data-del="${i}" aria-label="Delete entry">✕</button></li>`;
     }).join('')}</ul>`;
 
-  el.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => {
+  $$('[data-del]', el).forEach((b) => b.addEventListener('click', () => {
     const i = Number(b.dataset.del);
     const h = state.history[i];
     if (!h || !confirm(`Delete the entry from ${fmtDate(h.date)} (${entryText(h).replace(/<[^>]+>/g, '')})?`)) return;
     state.history.splice(i, 1);
     save();
-    // Reset the draft to the new current values so closing doesn't re-add the deleted entry.
-    const cur = currentOf(id) || { weight: null, reps: null, sets: null };
-    FIELDS.forEach((f) => { draft[f.key] = cur[f.key]; $(`#f-${f.key}`).value = fmtNum(cur[f.key]); });
-    renderHistory(id, draft);
+    renderHistory(id, root);
     render();
   }));
 }
@@ -420,7 +717,7 @@ function openEditExercise(id, isNew) {
   const ex = d.exercises.find((e) => e.id === id);
   if (!ex) return;
   const originalName = ex.name;
-  let deleted = false;
+  let removed = false;
 
   const draw = () => {
     const meta = dayMeta(d)[ex.id];
@@ -445,7 +742,7 @@ function openEditExercise(id, isNew) {
         <div class="seg">${groupBtns}</div>
         <p class="hint">Exercises with the same letter form a superset (A1, A2…) and share a color. A letter used once is a single exercise.</p>
       </div>`}
-      ${isNew ? '' : `<button class="btn danger" data-act="delete">Delete exercise</button>`}`;
+      ${isNew ? '' : `<button class="btn danger" data-act="delete">Remove exercise</button>`}`;
 
     const name = $('#e-name');
     name.addEventListener('input', () => { ex.name = name.value; });
@@ -453,8 +750,17 @@ function openEditExercise(id, isNew) {
     $$('[data-sec]', $('#sheetBody')).forEach((b) => b.addEventListener('click', () => {
       const warm = b.dataset.sec === 'warm';
       if (warm === !!ex.warmup) return;
-      ex.warmup = warm;
-      ex.group = warm ? '' : nextFreeGroup(d, ex.id);
+      if (warm) {
+        Object.assign(ex, { warmup: true, group: '', reps: ex.repMin ?? null });
+        ['repMin', 'repMax', 'increment', 'paused'].forEach((k) => delete ex[k]);
+      } else {
+        const repMin = ex.reps || 8;
+        Object.assign(ex, {
+          warmup: false, group: nextFreeGroup(d, ex.id), weight: ex.weight ?? 0, sets: ex.sets || 3,
+          repMin, repMax: repMin + 4, increment: DEFAULT_INCREMENT, paused: false,
+        });
+        delete ex.reps;
+      }
       // move to the end of its new section
       d.exercises.splice(d.exercises.indexOf(ex), 1);
       d.exercises.push(ex);
@@ -466,18 +772,17 @@ function openEditExercise(id, isNew) {
     }));
     const del = $('[data-act="delete"]', $('#sheetBody'));
     if (del) del.addEventListener('click', () => {
-      const n = state.history.filter((h) => h.exerciseId === ex.id).length;
-      if (!confirm(`Delete "${ex.name}"${n ? ` and its ${n} history entr${n === 1 ? 'y' : 'ies'}` : ''}? This cannot be undone.`)) return;
-      deleted = true;
+      if (!confirm(`Remove "${ex.name}" from the routine?\n\nIts history is kept and included in backups.`)) return;
+      removed = true;
       d.exercises.splice(d.exercises.indexOf(ex), 1);
-      state.history = state.history.filter((h) => h.exerciseId !== ex.id);
+      state.archived.push({ ...ex, dayId: d.id, removedAt: new Date().toISOString() });
       closeSheet();
     });
     if (isNew) setTimeout(() => name.focus(), 50);
   };
 
   openSheet('', () => {
-    if (!deleted) {
+    if (!removed) {
       ex.name = ex.name.trim();
       if (!ex.name) {
         if (isNew) d.exercises.splice(d.exercises.indexOf(ex), 1);
@@ -492,8 +797,9 @@ function openEditExercise(id, isNew) {
 
 function addExercise(sec) {
   const d = day();
-  const warm = sec === 'warm';
-  const ex = { id: uid(), name: '', warmup: warm, group: warm ? '' : nextFreeGroup(d) };
+  const ex = sec === 'warm'
+    ? { id: uid(), name: '', warmup: true, group: '', weight: null, sets: null, reps: null }
+    : { id: uid(), name: '', warmup: false, group: nextFreeGroup(d), weight: 0, sets: 3, repMin: 8, repMax: 12, increment: DEFAULT_INCREMENT, paused: false };
   d.exercises.push(ex);
   openEditExercise(ex.id, true);
 }
@@ -514,23 +820,28 @@ function move(id, dir) {
 
 function openMenu() {
   const last = state.lastBackup ? fmtDate(state.lastBackup) : 'never';
+  const sessions = state.history.filter((h) => h.type === 'session').length;
   const persisted = ui.persisted === true ? 'Storage is persistent: the browser will not clear it on its own.'
     : ui.persisted === false ? 'Storage is not marked persistent yet. Installing the app to the home screen usually fixes this.'
     : '';
-  openSheet(`
+  openSheet(`<div class="sheet">
     <div class="sheet-head"><h3>Backup</h3><button class="done-btn" data-close autofocus>Close</button></div>
-    <p>Last backup: <b>${last}</b><br><span class="muted">${state.history.length} history entries stored on this phone.</span></p>
+    <p>Last backup: <b>${last}</b><br><span class="muted">${sessions} logged sessions stored on this phone.</span></p>
     <button class="btn" data-act="export">Export backup (JSON file)</button>
     <label class="btn">Import backup…<input type="file" id="importFile" accept="application/json,.json"></label>
-    <p class="hint">Import replaces everything on this phone with the backup file.</p>
-    ${persisted ? `<p class="hint">${persisted}</p>` : ''}`);
+    <p class="hint">Import replaces everything on this phone with the backup file. Backups from v1 are upgraded automatically.</p>
+    ${persisted ? `<p class="hint">${persisted}</p>` : ''}
+  </div>`);
   $('#sheetBody [data-act="export"]').addEventListener('click', exportBackup);
   $('#importFile').addEventListener('change', (e) => { if (e.target.files[0]) importBackup(e.target.files[0]); });
 }
 
 function exportBackup() {
   const now = new Date();
-  const data = { app: 'gym-routine', version: 1, exportedAt: now.toISOString(), createdAt: state.createdAt, days: state.days, history: state.history };
+  const data = {
+    app: 'gym-routine', version: DATA_VERSION, exportedAt: now.toISOString(), createdAt: state.createdAt,
+    days: state.days, history: state.history, archived: state.archived,
+  };
   const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -550,25 +861,13 @@ function exportBackup() {
 async function importBackup(file) {
   let data;
   try { data = JSON.parse(await file.text()); } catch { data = null; }
-  if (!isValid(data)) { toast('That file is not a valid backup'); return; }
+  if (!looksValid(data)) { toast('That file is not a valid backup'); return; }
   const when = data.exportedAt ? fmtDate(data.exportedAt) : 'an unknown date';
   if (!confirm(`Replace ALL data on this phone with the backup from ${when}?\n\n${data.history.length} history entries, ${data.days.length} days.`)) return;
-  state = {
-    version: 1,
-    createdAt: data.createdAt || new Date().toISOString(),
-    lastBackup: new Date().toISOString(),
-    backupSnoozeUntil: null,
-    days: data.days.map((d, i) => ({
-      id: d.id || 'd' + (i + 1),
-      name: d.name || 'Day ' + (i + 1),
-      subtitle: d.subtitle || '',
-      exercises: d.exercises.map((e) => ({ id: e.id, name: e.name, warmup: !!e.warmup, group: e.warmup ? '' : (GROUPS.includes(e.group) ? e.group : 'A') })),
-    })),
-    history: data.history.map((h) => ({
-      exerciseId: h.exerciseId, date: h.date,
-      weight: h.weight ?? null, reps: h.reps ?? null, sets: h.sets ?? null,
-    })),
-  };
+  const up = upgrade({ ...data, createdAt: data.createdAt || new Date().toISOString() });
+  up.lastBackup = new Date().toISOString();
+  up.backupSnoozeUntil = null;
+  state = up;
   ui.tab = Math.min(ui.tab, state.days.length - 1);
   save();
   closeSheet();
@@ -593,7 +892,7 @@ $('#main').addEventListener('click', (e) => {
   if (!t) return;
   const id = t.dataset.id;
   switch (t.dataset.act) {
-    case 'log': openLog(id); break;
+    case 'open': openExercise(id); break;
     case 'editEx': openEditExercise(id, false); break;
     case 'up': move(id, -1); break;
     case 'down': move(id, 1); break;

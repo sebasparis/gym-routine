@@ -1,6 +1,6 @@
 // Offline support: serve from cache first, refresh the cache in the background
 // (stale-while-revalidate). Bump CACHE to force every file to be re-fetched.
-const CACHE = 'gym-routine-v1';
+const CACHE = 'gym-routine-v2';
 const ASSETS = [
   './',
   './index.html',

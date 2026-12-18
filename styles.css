@@ -80,7 +80,12 @@ button:disabled { opacity: .3; cursor: default; }
   border: 0; border-radius: 10px; background: transparent;
   color: var(--muted); font-weight: 600; font-size: 15px; white-space: nowrap;
 }
+.tab { position: relative; }
 .tab[aria-selected="true"] { background: var(--t-w); color: var(--fg); }
+.tab.has-ready::after {
+  content: ''; position: absolute; top: 7px; right: 7px;
+  width: 7px; height: 7px; border-radius: 50%; background: var(--a1);
+}
 .icon-btn {
   flex: none; width: 44px; height: var(--tap);
   display: grid; place-items: center;
@@ -119,6 +124,18 @@ main { max-width: 640px; margin: 0 auto; padding: 8px 12px 40px; }
 }
 .name { flex: 1; min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
 .name.empty { color: var(--muted); font-style: italic; }
+.card.main { align-items: flex-start; padding-top: 10px; padding-bottom: 10px; }
+.card.main .badge { margin-top: 1px; }
+.body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.l1, .l2 { display: flex; align-items: baseline; gap: 10px; }
+.l2 { flex-wrap: wrap; row-gap: 4px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.l2 .last { color: var(--fg); font-weight: 600; }
+.ready, .paused {
+  margin-left: auto; padding: 0 8px; border-radius: 999px;
+  font-size: 12px; font-weight: 700; line-height: 20px; white-space: nowrap;
+}
+.ready { border: 1.5px solid var(--a); color: var(--a); }
+.paused { color: var(--muted); border: 1px dashed var(--line); font-weight: 600; }
 .vals { flex: none; display: flex; gap: 12px; align-items: baseline; font-variant-numeric: tabular-nums; }
 .vals b { font-size: 18px; font-weight: 700; }
 .vals small { font-size: 12px; color: var(--muted); margin-left: 2px; }
@@ -164,6 +181,28 @@ dialog::backdrop { background: rgba(0, 0, 0, .45); }
   background: var(--primary); color: var(--surface); font-weight: 700;
 }
 
+.done-btn.ghost { background: var(--t-w); color: var(--fg); }
+.sub-h { margin: 14px 0 0; font-size: 13px; font-weight: 700; color: var(--fg); }
+.ready-box {
+  display: flex; align-items: center; gap: 10px; margin: 4px 0 6px;
+  padding: 10px 10px 10px 12px; border-radius: var(--radius);
+  background: var(--t); border: 1.5px solid var(--a);
+}
+.ready-box p { flex: 1; margin: 0; font-size: 14px; }
+.apply-btn {
+  flex: none; min-height: 44px; padding: 0 16px; border: 0; border-radius: 10px;
+  background: var(--a); color: var(--badge-fg); font-weight: 700;
+}
+details { margin-top: 10px; border-top: 1px solid var(--line); }
+summary {
+  min-height: 48px; display: flex; align-items: center; cursor: pointer;
+  font-weight: 600; color: var(--muted); list-style: none;
+}
+summary::-webkit-details-marker { display: none; }
+summary::after { content: '▾'; margin-left: 6px; font-size: 12px; }
+details[open] summary::after { content: '▴'; }
+.toggle { display: flex; align-items: center; gap: 12px; min-height: 48px; font-weight: 600; cursor: pointer; }
+.toggle input { width: 24px; height: 24px; margin: 0; accent-color: var(--primary); }
 .stepper { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 0; }
 .stepper label { font-weight: 600; }
 .stepper label small { color: var(--muted); font-weight: 400; }
@@ -193,6 +232,11 @@ dialog::backdrop { background: rgba(0, 0, 0, .45); }
 }
 .hist li .d { color: var(--muted); font-size: 14px; width: 104px; flex: none; }
 .hist li .v { flex: 1; }
+.hist li.change .v { color: var(--muted); }
+.hist .tag {
+  display: inline-block; padding: 0 5px; margin-right: 2px; border-radius: 5px;
+  border: 1px solid var(--line); font-size: 11px; font-weight: 600; vertical-align: 1px;
+}
 .hist li button { width: 44px; height: 44px; border: 0; background: transparent; color: var(--muted); font-size: 20px; }
 .muted { color: var(--muted); }
 
@@ -214,6 +258,7 @@ dialog::backdrop { background: rgba(0, 0, 0, .45); }
   min-height: 52px; margin: 8px 0; border: 1px solid var(--line); border-radius: var(--radius);
   background: var(--bg); font-weight: 600; cursor: pointer;
 }
+.btn.primary { background: var(--primary); border-color: var(--primary); color: var(--surface); margin-top: 14px; }
 .btn.danger { color: var(--danger); margin-top: 22px; }
 .btn input { display: none; }
 
